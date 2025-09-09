@@ -1,0 +1,8 @@
+type: specs.openrewrite.org/v1beta/recipe
+name: net.chrisrichardson.recipes.ChangeType
+displayName: Change type
+description: Change a given type to another.
+recipeList:
+  - org.openrewrite.java.ChangeType:
+      oldFullyQualifiedTypeName: com.example.Foo
+      newFullyQualifiedTypeName: com.example.Baz

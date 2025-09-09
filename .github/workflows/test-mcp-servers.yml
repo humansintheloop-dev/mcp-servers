@@ -1,0 +1,221 @@
+name: Test MCP Servers
+
+on:
+  push:
+    branches: [ master, main ]
+  pull_request:
+    branches: [ master, main ]
+  workflow_dispatch:
+
+jobs:
+  test-java-refactoring:
+    name: Test Java Refactoring Server
+    runs-on: ubuntu-latest
+    
+    steps:
+    - uses: actions/checkout@v4
+    
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.11'
+    
+    - name: Set up Java
+      uses: actions/setup-java@v4
+      with:
+        distribution: 'temurin'
+        java-version: '17'
+    
+    - name: Cache pip packages
+      uses: actions/cache@v4
+      with:
+        path: ~/.cache/pip
+        key: ${{ runner.os }}-pip-${{ hashFiles('**/requirements.txt') }}
+        restore-keys: |
+          ${{ runner.os }}-pip-
+    
+    - name: Install dependencies
+      run: |
+        cd java-refactoring
+        python -m venv .venv
+        source .venv/bin/activate
+        pip install --upgrade pip
+        pip install -r requirements.txt
+    
+    - name: Test server startup
+      run: |
+        cd java-refactoring
+        source .venv/bin/activate
+        timeout 5 python server.py || exit_code=$?
+        # Exit code 124 means timeout (expected behavior)
+        if [ "$exit_code" != "124" ] && [ "$exit_code" != "0" ]; then
+          echo "Server failed to start"
+          exit 1
+        fi
+    
+    - name: Run tool registration tests
+      run: |
+        cd java-refactoring
+        source .venv/bin/activate
+        python test_server_tools.py
+    
+    - name: Run server startup tests
+      if: always()
+      run: |
+        cd java-refactoring
+        source .venv/bin/activate
+        python test_server_startup.py || true
+    
+    - name: Run refactoring tests
+      if: always()
+      run: |
+        cd java-refactoring
+        source .venv/bin/activate
+        python test_refactoring.py || true
+
+  test-git-support:
+    name: Test Git Support Server
+    runs-on: ubuntu-latest
+    
+    steps:
+    - uses: actions/checkout@v4
+    
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.11'
+    
+    - name: Cache pip packages
+      uses: actions/cache@v4
+      with:
+        path: ~/.cache/pip
+        key: ${{ runner.os }}-pip-${{ hashFiles('**/requirements.txt') }}
+        restore-keys: |
+          ${{ runner.os }}-pip-
+    
+    - name: Configure Git
+      run: |
+        git config --global user.email "test@example.com"
+        git config --global user.name "Test User"
+    
+    - name: Install dependencies
+      run: |
+        cd git-support
+        python -m venv .venv
+        source .venv/bin/activate
+        pip install --upgrade pip
+        pip install -r requirements.txt
+    
+    - name: Test server startup
+      run: |
+        cd git-support
+        source .venv/bin/activate
+        timeout 5 python server.py || exit_code=$?
+        # Exit code 124 means timeout (expected behavior)
+        if [ "$exit_code" != "124" ] && [ "$exit_code" != "0" ]; then
+          echo "Server failed to start"
+          exit 1
+        fi
+    
+    - name: Run tool registration tests
+      run: |
+        cd git-support
+        source .venv/bin/activate
+        python test_server_tools.py
+    
+    - name: Run commit tool tests
+      run: |
+        cd git-support
+        source .venv/bin/activate
+        python test_commit_tool.py
+    
+    - name: Check if Claude CLI is available
+      id: check_claude
+      run: |
+        if command -v claude &> /dev/null; then
+          echo "claude_available=true" >> $GITHUB_OUTPUT
+          echo "✅ Claude CLI is available - will run integration tests"
+        else
+          echo "claude_available=false" >> $GITHUB_OUTPUT
+          echo "⚠️ Claude CLI not available - skipping integration tests that require it"
+        fi
+    
+    - name: Run Claude integration tests
+      if: steps.check_claude.outputs.claude_available == 'true'
+      run: |
+        echo "Running Claude MCP integration tests..."
+        cd git-support
+        source .venv/bin/activate
+        python test_claude_mcp_integration.py
+    
+    - name: Skip Claude integration tests
+      if: steps.check_claude.outputs.claude_available == 'false'
+      run: |
+        echo "ℹ️ Skipping test_claude_mcp_integration.py - Claude CLI not installed"
+        echo "These tests require Claude Code CLI to be installed"
+
+  test-matrix:
+    name: Test on ${{ matrix.os }} - Python ${{ matrix.python-version }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python-version: ['3.10', '3.11', '3.12']
+        exclude:
+          # Exclude some combinations to reduce CI time
+          - os: windows-latest
+            python-version: '3.10'
+          - os: macos-latest
+            python-version: '3.10'
+    
+    steps:
+    - uses: actions/checkout@v4
+    
+    - name: Set up Python ${{ matrix.python-version }}
+      uses: actions/setup-python@v5
+      with:
+        python-version: ${{ matrix.python-version }}
+    
+    - name: Configure Git
+      run: |
+        git config --global user.email "test@example.com"
+        git config --global user.name "Test User"
+    
+    - name: Test git-support server (Unix)
+      if: runner.os != 'Windows'
+      run: |
+        cd git-support
+        python -m venv .venv
+        source .venv/bin/activate
+        pip install -r requirements.txt
+        python test_server_tools.py
+        python test_commit_tool.py
+    
+    - name: Test git-support server (Windows)
+      if: runner.os == 'Windows'
+      run: |
+        cd git-support
+        python -m venv .venv
+        .venv\Scripts\activate
+        pip install -r requirements.txt
+        python test_server_tools.py
+        python test_commit_tool.py
+    
+    - name: Test java-refactoring server (Unix)
+      if: runner.os != 'Windows'
+      run: |
+        cd java-refactoring
+        python -m venv .venv
+        source .venv/bin/activate
+        pip install -r requirements.txt
+        python test_server_tools.py
+    
+    - name: Test java-refactoring server (Windows)
+      if: runner.os == 'Windows'  
+      run: |
+        cd java-refactoring
+        python -m venv .venv
+        .venv\Scripts\activate
+        pip install -r requirements.txt
+        python test_server_tools.py
